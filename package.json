@@ -105,5 +105,15 @@
     "wait-on": "^9.5.1",
     "ws": "^8.22.0"
   },
-  "overrides": {}
+  "overrides": {
+    "mocha": {
+      "glob": "^14.0.2",
+      "minimatch": "^11.0.1"
+    },
+    "nyc": {
+      "glob": "^14.0.2",
+      "minimatch": "^11.0.1",
+      "rimraf": "^6.1.4"
+    }
+  }
 }
