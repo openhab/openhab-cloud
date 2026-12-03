@@ -94,7 +94,6 @@
     "cheerio": "^1.2.0",
     "docker-compose": "^1.5.0",
     "mocha": "^12.0.3",
-    "node-gyp": "^12.4.0",
     "npm-check-updates": "^19.6.6",
     "nyc": "^18.0.0",
     "sinon": "^21.1.2",
@@ -114,6 +113,9 @@
       "glob": "^14.0.2",
       "minimatch": "^11.0.1",
       "rimraf": "^6.1.4"
+    },
+    "socket.io-client": {
+      "ws": "^8.23.0"
     }
   }
 }
