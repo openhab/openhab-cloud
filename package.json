@@ -52,7 +52,7 @@
     "firebase-admin": "^14.5.0",
     "html-to-text": "^10.0.1",
     "luxon": "^3.7.2",
-    "mongoose": "^9.11.4",
+    "mongoose": "^9.12.2",
     "morgan": "^1.12.1",
     "nodemailer": "^10.2.1",
     "oauth2orize": "^1.12.0",
