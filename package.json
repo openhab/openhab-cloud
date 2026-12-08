@@ -98,7 +98,7 @@
     "nyc": "^18.0.0",
     "sinon": "^22.1.0",
     "socket.io-client": "^4.8.4",
-    "supertest": "^7.3.1",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "wait-on": "^9.5.1",
