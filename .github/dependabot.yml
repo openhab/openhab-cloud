@@ -7,3 +7,7 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
+    ignore:
+      # Keep @types/node on the Node major we run
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
