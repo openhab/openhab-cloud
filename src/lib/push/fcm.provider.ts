@@ -188,6 +188,9 @@ export class FCMProvider implements IPushProvider {
     data['type'] = data['type'] ?? 'notification';
     data['persistedId'] = notification._id.toString();
     data['timestamp'] = notification.created.getTime().toString();
+    // Id of the receiving cloud user, as returned on device registration. Lets apps with
+    // multiple servers (each with its own cloud login) tell which server a notification is from.
+    data['userId'] = notification.user.toString();
 
     const isHideNotification = data['type'] === 'hideNotification';
 
