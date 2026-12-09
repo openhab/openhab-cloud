@@ -23,10 +23,11 @@ import passport from 'passport';
 import { Types } from 'mongoose';
 import type { Server as SocketIOServer } from 'socket.io';
 
-import { createMiddleware, createSetOpenhabForWebhook, createBodySizeLimit, requireWellKnownDoc, appendWellKnownPath, MiddlewareDependencies } from './middleware';
+import { createMiddleware, createSetOpenhabForWebhook, createBodySizeLimit, requireWellKnownDoc, appendWellKnownPath, isWebSocketUpgrade, MiddlewareDependencies } from './middleware';
 import type { IWebhookRepositoryForMiddleware, IOpenhabRepositoryForMiddleware } from './middleware';
 import { createLoginRedirectAuthenticated, createApplyReturnTo } from '../middleware/guards';
 import type { AppLogger } from '../lib/logger';
+import { buildOpenhabRequestHeaders } from '../lib/http-headers';
 import type { PromisifiedRedisClient } from '../lib/redis';
 import type { IUser, IInvitation, IOpenhab } from '../types/models';
 
@@ -78,7 +79,7 @@ export interface RoutesDependencies extends MiddlewareDependencies {
   io: SocketIOServer;
   requestTracker: {
     acquireRequestId(): number;
-    add(openhab: IOpenhab, res: Response, requestId?: number): number;
+    add(openhab: IOpenhab, res: Response, requestId?: number, options?: { isUpgrade?: boolean }): number;
     remove(requestId: number): void;
     safeRemove(requestId: number): boolean;
     has(requestId: number): boolean;
@@ -816,46 +817,11 @@ function createProxyHandlerBase(
 
     const requestId = requestTracker.acquireRequestId();
 
-    // Copy and sanitize headers
-    const requestHeaders: Record<string, string | undefined> = {};
-    for (const [key, value] of Object.entries(req.headers)) {
-      if (typeof value === 'string') {
-        requestHeaders[key] = value;
-      }
-    }
-
-    // Check if this is a WebSocket upgrade request
-    let isUpgrade = false;
-    if (supportWebSocket) {
-      // Also detect via sec-websocket-* headers which survive reverse proxies
-      // that strip hop-by-hop headers (Upgrade, Connection)
-      isUpgrade = req.headers['upgrade']?.toLowerCase() === 'websocket'
-        || (req.headers['sec-websocket-key'] != null && req.headers['sec-websocket-version'] != null);
-    }
-
-    // Always remove cookies (may contain cloud session credentials).
-    // For webhook proxying, forward only Authorization since the caller
-    // sets it for the openHAB receiver directly.
-    delete requestHeaders['cookie'];
-    delete requestHeaders['cookie2'];
-    if (!forwardClientCredentials) {
-      delete requestHeaders['authorization'];
-    }
-    delete requestHeaders['x-real-ip'];
-    delete requestHeaders['x-forwarded-for'];
-    delete requestHeaders['x-forwarded-proto'];
-    // openHAB's REST layer prefers X-Forwarded-Host over Host when building
-    // absolute URLs (sitemap subscriptions, Location headers). Drop any client
-    // supplied value so the Host we set below is the only thing it can use.
-    delete requestHeaders['x-forwarded-host'];
-
-    // For WebSocket upgrades, ensure hop-by-hop headers are present
-    if (isUpgrade) {
-      requestHeaders['upgrade'] = 'websocket';
-      requestHeaders['connection'] = 'Upgrade';
-    } else {
-      delete requestHeaders['connection'];
-    }
+    const isUpgrade = supportWebSocket && isWebSocketUpgrade(req);
+    const requestHeaders = buildOpenhabRequestHeaders(req.headers, {
+      isUpgrade,
+      forwardClientCredentials,
+    });
 
     requestHeaders['host'] = req.headers.host as string || `${systemConfig.getHost()}:${systemConfig.getPort()}`;
     requestHeaders['user-agent'] = 'openhab-cloud/0.0.1';
@@ -902,7 +868,7 @@ function createProxyHandlerBase(
 
     io.sockets.in(openhab.uuid).emit('request', payload);
 
-    requestTracker.add(openhab, res, requestId);
+    requestTracker.add(openhab, res, requestId, { isUpgrade });
 
     res.on('finish', () => {
       requestTracker.safeRemove(requestId);

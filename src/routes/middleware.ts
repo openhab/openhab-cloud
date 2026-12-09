@@ -18,6 +18,7 @@
  */
 
 import http from 'http';
+import type { Socket as NetSocket } from 'net';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import passport from 'passport';
 import type { PromisifiedRedisClient } from '../lib/redis';
@@ -25,6 +26,8 @@ import type { AppLogger } from '../lib/logger';
 import type { ConnectionInfo } from '../types/connection';
 import type { IOpenhab, IWebhook } from '../types/models';
 import { openhabCache } from '../lib/lookup-caches';
+import { buildRawResponseHead } from '../lib/http-headers';
+import { prepareTunnelSocket, takeOverSocket } from '../lib/websocket-upgrade';
 
 /**
  * Cache entry for connection info
@@ -64,6 +67,93 @@ const cleanupTimer = setInterval(() => {
   }
 }, CACHE_CLEANUP_INTERVAL_MS);
 cleanupTimer.unref();
+
+/**
+ * Wire a client socket to an upstream node's socket and tear both down when
+ * either side finishes.
+ */
+function tunnelSockets(
+  clientSocket: NetSocket,
+  upstreamSocket: NetSocket,
+  targetAddress: string,
+  logger: AppLogger
+): void {
+  prepareTunnelSocket(clientSocket);
+  prepareTunnelSocket(upstreamSocket);
+
+  clientSocket.pipe(upstreamSocket);
+  upstreamSocket.pipe(clientSocket);
+
+  let closed = false;
+  const teardown = (reason: string) => {
+    if (closed) return;
+    closed = true;
+    logger.info(`Internal WebSocket proxy to ${targetAddress} closed (${reason})`);
+    clientSocket.destroy();
+    upstreamSocket.destroy();
+  };
+
+  // 'end' is what a graceful WebSocket close actually produces. http.Server
+  // sockets allow half-open, so the socket stays writable and never emits
+  // 'close' — without this both sockets leak for the life of the process.
+  const sides: ReadonlyArray<readonly [NetSocket, string]> = [
+    [clientSocket, 'client'],
+    [upstreamSocket, 'upstream'],
+  ];
+  for (const [socket, side] of sides) {
+    socket.on('end', () => teardown(`${side} end`));
+    socket.on('close', () => teardown(`${side} close`));
+    socket.on('error', (err: Error) => teardown(`${side} error: ${err.message}`));
+  }
+}
+
+/**
+ * Relay the owning node's 101 to the client and tunnel the two sockets.
+ */
+function relayUpgrade(
+  proxyRes: http.IncomingMessage,
+  upstreamSocket: NetSocket,
+  upstreamHead: Buffer,
+  res: Response,
+  targetAddress: string,
+  logger: AppLogger
+): void {
+  const clientSocket = takeOverSocket(res);
+  if (!clientSocket) {
+    upstreamSocket.destroy();
+    return;
+  }
+
+  // rawHeaders keeps the owning node's casing, order and duplicate
+  // Set-Cookie lines (CloudServer affinity, X-OPENHAB-AUTH-HEADER).
+  const headers: Array<[string, string]> = [];
+  for (let i = 0; i + 1 < proxyRes.rawHeaders.length; i += 2) {
+    headers.push([proxyRes.rawHeaders[i]!, proxyRes.rawHeaders[i + 1]!]);
+  }
+  clientSocket.write(
+    buildRawResponseHead(101, proxyRes.statusMessage || 'Switching Protocols', headers)
+  );
+
+  // Frames the owning node sent in the same packet as its 101.
+  if (upstreamHead.length > 0) {
+    upstreamSocket.unshift(upstreamHead);
+  }
+
+  tunnelSockets(clientSocket, upstreamSocket, targetAddress, logger);
+
+  logger.info(`Internal WebSocket proxy established to ${targetAddress}`);
+}
+
+/**
+ * True if this request is a WebSocket upgrade.
+ *
+ * The sec-websocket-* headers are checked as well because a reverse proxy in
+ * front of us may strip the hop-by-hop Upgrade/Connection headers.
+ */
+export function isWebSocketUpgrade(req: Request): boolean {
+  return req.headers['upgrade']?.toLowerCase() === 'websocket'
+    || (req.headers['sec-websocket-key'] != null && req.headers['sec-websocket-version'] != null);
+}
 
 /**
  * Invalidate connection cache for an openHAB instance
@@ -324,6 +414,15 @@ export function createMiddleware(deps: MiddlewareDependencies): RouteMiddleware 
       `Internal proxy to ${targetAddress} (current: ${systemConfig.getInternalAddress()})`
     );
 
+    // Once the WebSocket tunnel is up the sockets own their own lifecycle:
+    // proxyReq is detached, so neither client disconnects nor late errors
+    // should tear anything down through the HTTP paths below.
+    let upgraded = false;
+    // Set when we destroy proxyReq because the client left. The resulting
+    // "socket hang up" is ours, not a sign the target node is gone, so it
+    // must not trigger the retry.
+    let clientGone = false;
+
     const proxyReq = http.request(
       {
         hostname: targetHost,
@@ -348,11 +447,26 @@ export function createMiddleware(deps: MiddlewareDependencies): RouteMiddleware 
       }
     );
 
+    // WebSocket upgrades: the target node answers 101 and Node emits 'upgrade'
+    // instead of 'response'. Without this listener Node destroys the socket,
+    // so WebSockets only worked when the client happened to land on the node
+    // holding the openHAB connection.
+    if (isWebSocketUpgrade(req)) {
+      proxyReq.on('upgrade', (proxyRes, upstreamSocket, upstreamHead) => {
+        proxyReq.setTimeout(0);
+        upgraded = true;
+        relayUpgrade(proxyRes, upstreamSocket, upstreamHead, res, targetAddress, logger);
+      });
+    }
+
     proxyReq.on('timeout', () => {
       proxyReq.destroy(new Error('proxy timeout'));
     });
 
-    proxyReq.on('error', onError);
+    proxyReq.on('error', (err) => {
+      if (upgraded || clientGone) return;
+      onError(err);
+    });
 
     // Tear down the internal proxy request if the client disconnects. The idle
     // timeout is cleared once the response starts streaming (see above), so for
@@ -360,7 +474,8 @@ export function createMiddleware(deps: MiddlewareDependencies): RouteMiddleware 
     // connection when the client goes away — .pipe() does not propagate the
     // client-side close to destroy the source request.
     res.on('close', () => {
-      if (!proxyReq.destroyed) {
+      if (!upgraded && !proxyReq.destroyed) {
+        clientGone = true;
         proxyReq.destroy();
       }
     });

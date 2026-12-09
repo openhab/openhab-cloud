@@ -16,8 +16,11 @@ import type { ILogger } from '../types/notification';
 import type { RequestTracker } from './request-tracker';
 import type { WebSocketTracker } from './websocket-tracker';
 import { writeWithBackpressure } from './socket-writer';
+import { buildRawResponseHead } from '../lib/http-headers';
+import { prepareTunnelSocket, takeOverSocket } from '../lib/websocket-upgrade';
 import type {
   OpenhabSocket,
+  TrackedRequest,
   ResponseHeaderData,
   ResponseContentData,
   ResponseFinishedData,
@@ -87,6 +90,19 @@ export class ProxyHandler {
 
       // Handle WebSocket upgrade (101 Switching Protocols)
       if (data.responseStatusCode === 101) {
+        if (!request.isUpgrade) {
+          // openHAB is user-controlled; a 101 to anything but a forwarded
+          // handshake would turn a plain request into a raw tunnel.
+          this.logger.warn(
+            `responseHeader: ${socket.handshake.uuid} answered request ${requestId} with 101, but it was not a WebSocket handshake`
+          );
+          socket.emit('cancel', { id: requestId });
+          request.response.writeHead(502, { 'content-type': 'text/plain' });
+          request.response.end('Bad Gateway');
+          this.requestTracker.markFinished(requestId);
+          this.requestTracker.safeRemove(requestId);
+          return;
+        }
         this.handleWebSocketUpgrade(socket, request, data);
         return;
       }
@@ -210,14 +226,6 @@ export class ProxyHandler {
   }
 
   /**
-   * Sanitize a string for use in raw HTTP headers.
-   * Strips CR, LF, and NUL bytes to prevent header injection / response splitting.
-   */
-  private sanitizeHeaderValue(value: string): string {
-    return value.replace(/[\r\n\0]/g, '');
-  }
-
-  /**
    * Handle WebSocket upgrade (101 Switching Protocols)
    *
    * When openHAB responds with 101, we write raw HTTP upgrade headers
@@ -225,65 +233,45 @@ export class ProxyHandler {
    */
   private handleWebSocketUpgrade(
     openhabSocket: OpenhabSocket,
-    request: import('./types').TrackedRequest,
+    request: TrackedRequest,
     data: ResponseHeaderData
   ): void {
     const requestId = data.id;
-    const clientSocket = request.response.socket;
 
-    if (!clientSocket || clientSocket.destroyed) {
+    // Cookies staged by the middleware chain (CloudServer affinity,
+    // X-OPENHAB-AUTH-HEADER) would be lost otherwise — the raw 101 below
+    // bypasses the ServerResponse entirely. Browsers honour Set-Cookie on a
+    // handshake response, so this is what keeps the affinity cookie fresh for
+    // clients whose only traffic is a long-lived WebSocket.
+    const setCookie = request.response.getHeader('set-cookie');
+    const stagedCookies = setCookie === undefined
+      ? []
+      : (Array.isArray(setCookie) ? setCookie : [String(setCookie)]);
+
+    const clientSocket = takeOverSocket(request.response);
+    if (!clientSocket) {
       this.logger.warn(`WebSocket upgrade: client socket unavailable for request ${requestId}`);
       openhabSocket.emit('cancel', { id: requestId });
       this.requestTracker.safeRemove(requestId);
       return;
     }
 
-    // Detach the socket from the HTTP layer.
-    //
-    // When the request arrives through Express (e.g., a reverse proxy stripped
-    // the Connection: Upgrade header so server.on('upgrade') didn't fire), the
-    // HTTP parser's 'data' listener is still attached to the socket.  If not
-    // removed, the parser will try to interpret incoming WebSocket frames as
-    // HTTP requests, causing a parse error that destroys the socket.
-    //
-    // When the request arrives through server.on('upgrade'), Node.js has
-    // already freed the parser, making this a safe no-op.
-    clientSocket.removeAllListeners('data');
-
-    // Detach the ServerResponse from the socket so its lifecycle events
-    // (close, finish) don't interfere with the WebSocket connection.
-    const httpResponse = request.response as unknown as import('http').ServerResponse;
-    if (typeof httpResponse.detachSocket === 'function') {
-      httpResponse.detachSocket(clientSocket);
-    }
-
-    // Build raw HTTP 101 response
     // We can't use response.writeHead() for 101 — it would close the HTTP response
-    // Sanitize all values to prevent HTTP header injection / response splitting
-    const statusText = this.sanitizeHeaderValue(data.responseStatusText || 'Switching Protocols');
-    let rawResponse = `HTTP/1.1 101 ${statusText}\r\n`;
+    const headers: Array<[string, string]> = [];
     for (const [key, value] of Object.entries(data.headers)) {
-      const safeKey = this.sanitizeHeaderValue(key);
-      if (Array.isArray(value)) {
-        for (const v of value) {
-          rawResponse += `${safeKey}: ${this.sanitizeHeaderValue(v)}\r\n`;
+      for (const v of Array.isArray(value) ? value : [value]) {
+        if (typeof v === 'string') {
+          headers.push([key, v]);
         }
-      } else if (typeof value === 'string') {
-        rawResponse += `${safeKey}: ${this.sanitizeHeaderValue(value)}\r\n`;
       }
     }
-    rawResponse += '\r\n';
-
-    // Write the 101 response directly to the TCP socket
-    clientSocket.write(rawResponse);
-
-    // Mark the socket as upgraded so the synthetic ServerResponse's
-    // 'finish' handler in app.ts will not destroy this socket.
-    (clientSocket as import('net').Socket & { __upgraded?: boolean }).__upgraded = true;
-
-    // Configure socket for WebSocket mode
-    clientSocket.setTimeout(0);
-    clientSocket.setNoDelay(true);
+    for (const cookie of stagedCookies) {
+      headers.push(['Set-Cookie', cookie]);
+    }
+    clientSocket.write(
+      buildRawResponseHead(101, data.responseStatusText || 'Switching Protocols', headers)
+    );
+    prepareTunnelSocket(clientSocket);
 
     // Register in WebSocket tracker and remove from HTTP request tracker
     this.webSocketTracker.add(requestId, request.openhab, clientSocket);
@@ -298,9 +286,8 @@ export class ProxyHandler {
       openhabSocket.emit('websocket', requestId, chunk);
     });
 
-    // Ensure the socket is in flowing mode so 'data' events fire.
-    // After removeAllListeners('data') above, the stream may have
-    // transitioned to paused mode; resume() restores flowing mode.
+    // takeOverSocket removed the HTTP parser's 'data' listener, which can
+    // leave the stream paused; resume() restores flowing mode.
     clientSocket.resume();
 
     // Clean up on client socket close/error — use a flag to ensure
@@ -312,6 +299,10 @@ export class ProxyHandler {
       cleanedUp = true;
       this.webSocketTracker.remove(requestId);
       openhabSocket.emit('cancel', { id: requestId });
+      // Destroy explicitly: these sockets allow half-open, so a graceful
+      // client close ('end') leaves the socket writable forever, and the
+      // tracker entry that the disconnect sweep would reclaim is now gone.
+      clientSocket.destroy();
       this.logger.info(`WebSocket proxy closed (${reason}): request ${requestId}`);
     };
 

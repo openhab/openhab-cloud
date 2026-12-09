@@ -118,6 +118,10 @@ export class SocketServer {
     this.io = new SocketIOServer(httpServer, {
       maxHttpBufferSize: 1e8, // 100MB
       allowEIO3: true, // Allow Engine.IO v3 (Socket.IO v2) clients to connect
+      // By default engine.io ends any other upgrade that has written nothing
+      // after 1s, which cuts off /ws/ handshakes waiting on openHAB. app.ts
+      // owns those upgrades instead (createUpgradeHandler).
+      destroyUpgrade: false,
     });
 
     this.proxyHandler = new ProxyHandler(this.requestTracker, this.webSocketTracker, this.io!, this.logger);

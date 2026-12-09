@@ -11,7 +11,10 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 
+import { EventEmitter } from 'events';
 import http from 'http';
+import net from 'net';
+import type { AddressInfo } from 'net';
 import { expect } from 'chai';
 import sinon from 'sinon';
 import type { Request, Response, NextFunction } from 'express';
@@ -21,6 +24,7 @@ import {
 } from '../../../../src/routes/middleware';
 import type { MiddlewareDependencies } from '../../../../src/routes/middleware';
 import { openhabCache, invalidateOpenhabCache } from '../../../../src/lib/lookup-caches';
+import { createUpgradeHandler } from '../../../../src/lib/websocket-upgrade';
 
 describe('Route Middleware', () => {
   let deps: MiddlewareDependencies;
@@ -583,6 +587,351 @@ describe('Route Middleware', () => {
 
       expect(cookieStub.calledWith('CloudServer', 'server1.internal:3000')).to.be.true;
       expect(nextSpy.calledOnce).to.be.true;
+    });
+  });
+
+  describe('ensureServer WebSocket upgrades', () => {
+    const HANDSHAKE =
+      'GET /ws/foo HTTP/1.1\r\n'
+      + 'Host: myopenhab.org\r\n'
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+      + 'Sec-WebSocket-Version: 13\r\n\r\n';
+
+    const UPGRADE_RESPONSE =
+      'HTTP/1.1 101 Switching Protocols\r\n'
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + 'Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n';
+
+    interface Node {
+      port: number;
+      // Server-side sockets, in the order the server accepted them
+      sockets: net.Socket[];
+    }
+
+    let servers: http.Server[] = [];
+    let serverSockets: net.Socket[] = [];
+
+    const listen = (server: http.Server): Promise<Node> => {
+      const sockets: net.Socket[] = [];
+      servers.push(server);
+      server.on('connection', (socket: net.Socket) => {
+        sockets.push(socket);
+        serverSockets.push(socket);
+      });
+      return new Promise((resolve) => {
+        server.listen(0, '127.0.0.1', () => {
+          resolve({ port: (server.address() as AddressInfo).port, sockets });
+        });
+      });
+    };
+
+    const whenClosed = (socket: net.Socket): Promise<void> =>
+      new Promise((resolve) => {
+        if (socket.destroyed) {
+          resolve();
+        } else {
+          socket.once('close', () => resolve());
+        }
+      });
+
+    // The front node is done with a target socket once it sends FIN or
+    // closes. Target sockets allow half-open, so 'end' alone may be all
+    // the target sees.
+    const whenReleased = (socket: net.Socket): Promise<void> =>
+      new Promise((resolve) => {
+        if (socket.destroyed || socket.readableEnded) {
+          resolve();
+        } else {
+          socket.once('end', () => resolve());
+          socket.once('close', () => resolve());
+        }
+      });
+
+    const waitFor = async (check: () => boolean): Promise<void> => {
+      while (!check()) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+
+    // Echoes back whatever the tunnel carries, so the test can prove both
+    // directions are wired up.
+    const echoFrames = (socket: net.Socket) => {
+      socket.on('data', (chunk: Buffer) => {
+        socket.write(Buffer.concat([Buffer.from('echo:'), chunk]));
+      });
+    };
+
+    // Node holding the openHAB connection: hands each upgrade socket to respond.
+    const startTargetNode = (respond: (socket: net.Socket) => void): Promise<Node> => {
+      const server = http.createServer();
+      server.on('upgrade', (_req, socket) => {
+        socket.on('error', () => undefined);
+        respond(socket as net.Socket);
+      });
+      return listen(server);
+    };
+
+    // Front node with no openHAB connection, so ensureServer proxies onwards.
+    // Wired like app.ts: plain requests go straight to the middleware, upgrades
+    // through createUpgradeHandler.
+    const startFrontNode = (targetPort: number): Promise<Node> => {
+      const middleware = createMiddleware(deps);
+      const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+        (req as unknown as Request).connectionInfo = {
+          serverAddress: `127.0.0.1:${targetPort}`,
+        };
+        middleware.ensureServer(
+          req as unknown as Request,
+          res as unknown as Response,
+          (() => {}) as NextFunction
+        );
+      };
+      const server = http.createServer(handler);
+      server.on('upgrade', createUpgradeHandler(handler, '/socket.io', mockLogger));
+      return listen(server);
+    };
+
+    // Sends a raw request, waits for the 101, then round-trips a frame.
+    const openTunnel = (port: number, request: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const client = net.connect(port, '127.0.0.1');
+        let received = '';
+        let sentFrame = false;
+
+        client.on('data', (chunk: Buffer) => {
+          received += chunk.toString();
+          if (!sentFrame && received.includes('\r\n\r\n')) {
+            sentFrame = true;
+            client.write('hello');
+          } else if (sentFrame && received.includes('echo:hello')) {
+            client.destroy();
+            resolve(received);
+          }
+        });
+        client.on('error', reject);
+        client.on('close', () => reject(new Error(`socket closed early: ${received}`)));
+        client.write(request);
+      });
+
+    // Sends a raw request and resolves with everything received once the
+    // server closes the connection.
+    const exchange = (port: number, request: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const client = net.connect(port, '127.0.0.1');
+        let received = '';
+        client.on('data', (chunk: Buffer) => {
+          received += chunk.toString();
+        });
+        client.on('close', () => resolve(received));
+        client.on('error', reject);
+        client.write(request);
+      });
+
+    // Upgraded sockets are no longer tracked by their server, so
+    // closeAllConnections() would not reach a tunnel that failed to tear
+    // itself down. Destroy every accepted socket directly.
+    afterEach(() => {
+      for (const socket of serverSockets) {
+        socket.destroy();
+      }
+      for (const server of servers) {
+        server.close();
+      }
+      servers = [];
+      serverSockets = [];
+    });
+
+    it('tunnels an upgrade that arrives on the HTTP upgrade event', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.write(UPGRADE_RESPONSE);
+        echoFrames(socket);
+      });
+      const front = await startFrontNode(target.port);
+
+      const received = await openTunnel(front.port, HANDSHAKE);
+
+      expect(received).to.contain('101 Switching Protocols');
+      expect(received).to.contain('Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
+      expect(received).to.contain('echo:hello');
+    });
+
+    it('tunnels an upgrade whose hop-by-hop headers were stripped', async () => {
+      // No Upgrade/Connection headers, so both nodes see a plain request and
+      // detect the upgrade from the sec-websocket-* headers instead.
+      const targetServer = http.createServer((_req, res) => {
+        const socket = res.socket as net.Socket;
+        socket.removeAllListeners('data');
+        res.detachSocket(socket);
+        socket.write(UPGRADE_RESPONSE);
+        echoFrames(socket);
+      });
+      const target = await listen(targetServer);
+      const front = await startFrontNode(target.port);
+
+      const received = await openTunnel(
+        front.port,
+        'GET /ws/foo HTTP/1.1\r\n'
+        + 'Host: myopenhab.org\r\n'
+        + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+        + 'Sec-WebSocket-Version: 13\r\n\r\n'
+      );
+
+      expect(received).to.contain('101 Switching Protocols');
+      expect(received).to.contain('echo:hello');
+    });
+
+    it('relays the target node\'s Set-Cookie so affinity is corrected', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\n'
+          + 'Upgrade: websocket\r\n'
+          + 'Connection: Upgrade\r\n'
+          + 'Set-Cookie: CloudServer=node2.internal%3A3001; Path=/; HttpOnly\r\n'
+          + 'Set-Cookie: X-OPENHAB-AUTH-HEADER=true; Path=/\r\n\r\n'
+        );
+        echoFrames(socket);
+      });
+      const front = await startFrontNode(target.port);
+
+      const received = await openTunnel(front.port, HANDSHAKE);
+
+      // Both must survive — rawHeaders keeps duplicates that .headers collapses
+      expect(received).to.contain('Set-Cookie: CloudServer=node2.internal%3A3001; Path=/; HttpOnly');
+      expect(received).to.contain('Set-Cookie: X-OPENHAB-AUTH-HEADER=true; Path=/');
+    });
+
+    it('passes on frames the target sends in the same packet as its 101', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.write(UPGRADE_RESPONSE + 'EARLY');
+      });
+      const front = await startFrontNode(target.port);
+
+      const received = await new Promise<string>((resolve, reject) => {
+        const client = net.connect(front.port, '127.0.0.1');
+        let data = '';
+        client.on('data', (chunk: Buffer) => {
+          data += chunk.toString();
+          if (data.includes('\r\n\r\nEARLY')) {
+            client.destroy();
+            resolve(data);
+          }
+        });
+        client.on('error', reject);
+        client.write(HANDSHAKE);
+      });
+
+      expect(received).to.match(/^HTTP\/1\.1 101 /);
+    });
+
+    it('passes a refused handshake through and closes the connection', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      });
+      const front = await startFrontNode(target.port);
+
+      const received = await exchange(front.port, HANDSHAKE);
+
+      expect(received).to.match(/^HTTP\/1\.1 401 /);
+      expect(mockLogger.info.calledWithMatch('Internal WebSocket proxy established')).to.be.false;
+    });
+
+    it('tears down both sockets when the client closes gracefully', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.write(UPGRADE_RESPONSE);
+        echoFrames(socket);
+      });
+      const front = await startFrontNode(target.port);
+
+      // Half-close the client the way a browser does after a close frame: FIN
+      // only. These sockets allow half-open, so without an 'end' teardown the
+      // front node keeps its side writable, the client never sees a FIN back,
+      // and this never resolves.
+      await new Promise<void>((resolve, reject) => {
+        const client = net.connect(front.port, '127.0.0.1');
+        client.on('data', () => client.end());
+        client.on('close', () => resolve());
+        client.on('error', reject);
+        client.write(HANDSHAKE);
+      });
+
+      await whenReleased(target.sockets[0]!);
+    });
+
+    it('closes the front node\'s side when the target node goes away', async () => {
+      const target = await startTargetNode((socket) => {
+        socket.write(UPGRADE_RESPONSE);
+        socket.destroy();
+      });
+      const front = await startFrontNode(target.port);
+
+      // allowHalfOpen: the client does not answer the FIN, so only the front
+      // node's own teardown can close its socket.
+      const client = net.connect({ port: front.port, host: '127.0.0.1', allowHalfOpen: true });
+      let received = '';
+      client.on('data', (chunk: Buffer) => {
+        received += chunk.toString();
+      });
+      const ended = new Promise((resolve) => client.on('end', resolve));
+      client.write(HANDSHAKE);
+
+      await ended;
+      await whenClosed(front.sockets[0]!);
+      expect(received).to.contain('101 Switching Protocols');
+      client.destroy();
+    });
+
+    it('does not retry when the client leaves mid-handshake', async () => {
+      // Never answers, like an openHAB that is slow to accept the WebSocket
+      const target = await startTargetNode(() => undefined);
+      // A retry would find the same node again
+      mockRedis.get.resolves(JSON.stringify({ serverAddress: `127.0.0.1:${target.port}` }));
+      const front = await startFrontNode(target.port);
+
+      const client = net.connect(front.port, '127.0.0.1');
+      client.on('error', () => undefined);
+      client.write(HANDSHAKE);
+      await waitFor(() => target.sockets.length === 1);
+
+      client.resetAndDestroy();
+      await whenReleased(target.sockets[0]!);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(target.sockets).to.have.length(1);
+      expect(mockLogger.warn.calledWithMatch('retrying')).to.be.false;
+    });
+
+    it('closes the target\'s socket if the client is gone when the 101 arrives', async () => {
+      const target = await startTargetNode((socket) => socket.write(UPGRADE_RESPONSE));
+      const middleware = createMiddleware(deps);
+
+      // The client socket died, but the response's 'close' has not fired yet
+      const clientSocket = { destroyed: true, write: sinon.stub() };
+      const res = Object.assign(new EventEmitter(), { socket: clientSocket, headersSent: false });
+      const req = {
+        method: 'GET',
+        originalUrl: '/ws/foo',
+        headers: {
+          host: 'myopenhab.org',
+          upgrade: 'websocket',
+          connection: 'Upgrade',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          'sec-websocket-version': '13',
+        },
+        connectionInfo: { serverAddress: `127.0.0.1:${target.port}` },
+      };
+
+      middleware.ensureServer(
+        req as unknown as Request,
+        res as unknown as Response,
+        (() => {}) as NextFunction
+      );
+      await waitFor(() => target.sockets.length === 1);
+      await whenReleased(target.sockets[0]!);
+
+      expect(clientSocket.write.called).to.be.false;
     });
   });
 });

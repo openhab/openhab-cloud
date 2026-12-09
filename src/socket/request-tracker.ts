@@ -78,14 +78,21 @@ export class RequestTracker {
    * @param openhab - The openHAB instance this request is for
    * @param response - The Express response object to write to
    * @param requestId - Optional specific ID (acquires new if not provided)
+   * @param options.isUpgrade - The request was forwarded as a WebSocket handshake
    * @returns The request ID
    */
-  add(openhab: IOpenhab, response: Response, requestId?: number): number {
+  add(
+    openhab: IOpenhab,
+    response: Response,
+    requestId?: number,
+    options: { isUpgrade?: boolean } = {}
+  ): number {
     const id = requestId ?? this.acquireRequestId();
 
     const trackedRequest: TrackedRequest = {
       openhab,
       response,
+      isUpgrade: options.isUpgrade ?? false,
       headersSent: false,
       finished: false,
       createdAt: new Date(),
