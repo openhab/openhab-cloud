@@ -675,6 +675,46 @@ export interface IOpenhabRepositoryForMiddleware {
 }
 
 /**
+ * True if every segment is a plain path segment. Only the last one may be
+ * empty, so a trailing slash is kept.
+ */
+function arePlainPathSegments(segments: readonly string[]): boolean {
+  return segments.every(
+    (segment, index) =>
+      (segment === '' && index === segments.length - 1) ||
+      (segment !== '' && segment !== '.' && segment !== '..' && !/[/\\;%\p{Cc}]/u.test(segment))
+  );
+}
+
+/**
+ * True if localPath is an absolute path of plain ASCII segments, such as
+ * /twilio/callback, of at most 512 characters. A trailing slash is allowed.
+ */
+export function isValidWebhookLocalPath(localPath: unknown): localPath is string {
+  if (
+    typeof localPath !== 'string' ||
+    localPath.length > 512 ||
+    !/^\/[\x21-\x7e]*$/.test(localPath) ||
+    /[?#]/.test(localPath)
+  ) {
+    return false;
+  }
+  const segments = localPath.slice(1).split('/');
+  return segments[0] !== '' && arePlainPathSegments(segments);
+}
+
+/**
+ * Percent-encode a sub-path segment so characters such as ? and # stay part of
+ * it. Characters that are allowed in a path segment, such as the colons in
+ * Thing UIDs, are kept as they are.
+ */
+function encodePathSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/%(?:24|26|2B|2C|3A|3D|40)/g, (escaped) =>
+    decodeURIComponent(escaped)
+  );
+}
+
+/**
  * Create middleware that looks up a webhook by UUID and sets req.openhab
  * and req.webhookLocalPath. No user authentication — the UUID is the secret.
  */
@@ -692,10 +732,26 @@ export function createSetOpenhabForWebhook(
       return;
     }
 
+    // Express gives the decoded segments after the UUID, e.g.
+    // /api/hooks/{uuid}/extra/path → ['extra', 'path']. Only plain path
+    // segments are forwarded.
+    const subpathParam = req.params['subpath'];
+    const subpath = subpathParam === undefined ? [] : Array.isArray(subpathParam) ? subpathParam : [subpathParam];
+    if (!arePlainPathSegments(subpath)) {
+      res.status(400).json({ error: 'Invalid webhook path' });
+      return;
+    }
+
     try {
       const webhook = await webhookRepository.findByUuid(uuid);
       if (!webhook || webhook.expiresAt <= new Date()) {
         res.status(404).json({ error: 'Webhook not found or expired' });
+        return;
+      }
+
+      // Webhooks registered before localPath was checked may hold one that is not a plain path.
+      if (!isValidWebhookLocalPath(webhook.localPath)) {
+        res.status(400).json({ error: 'Invalid webhook path' });
         return;
       }
 
@@ -706,12 +762,10 @@ export function createSetOpenhabForWebhook(
       }
 
       req.openhab = openhab;
-
-      // Append any sub-path after the UUID to the webhook's local path
-      // e.g. /api/hooks/{uuid}/extra/path → localPath + /extra/path
-      const subpathParam = req.params['subpath'];
-      const subpath = Array.isArray(subpathParam) ? subpathParam.join('/') : subpathParam;
-      req.webhookLocalPath = subpath ? webhook.localPath + '/' + subpath : webhook.localPath;
+      req.webhookLocalPath =
+        subpath.length > 0
+          ? `${webhook.localPath.replace(/\/$/, '')}/${subpath.map(encodePathSegment).join('/')}`
+          : webhook.localPath;
 
       const openhabId = openhab._id?.toString() || '';
       const connInfo = await getConnectionInfoCached(openhabId, redis, logger);

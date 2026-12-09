@@ -96,6 +96,72 @@ describe('SocketServer Webhook Handlers', () => {
       expect(ack.firstCall.args[0].success).to.be.false;
     });
 
+    [
+      '/twilio/callback',
+      '/plivo/callback',
+      '/rachio/webhook/cloud/7d3f0c1e-1b2a-4c5d-8e9f-0a1b2c3d4e5f',
+      '/netatmo/webhook/home/2b6e1a40-9f3c-4d2e-a1b0-5c6d7e8f9a0b',
+      '/mcp',
+      '/mcp/',
+      '/.well-known/x',
+    ].forEach((localPath) => {
+      it(`should accept localPath ${localPath}`, async () => {
+        webhookRepo.registerWebhook.resolves({
+          _id: new Types.ObjectId(),
+          uuid: 'webhook-uuid-123',
+          openhab: new Types.ObjectId(),
+          localPath,
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + 86400000),
+        });
+        const ack = sinon.stub();
+
+        await (server as any).handleWebhookRegister(mockSocket, { localPath }, ack);
+
+        expect(webhookRepo.registerWebhook.firstCall.args[1]).to.equal(localPath);
+        expect(ack.firstCall.args[0].success).to.be.true;
+      });
+    });
+
+    [
+      'twilio/callback',
+      '/',
+      '//twilio',
+      '/twilio//callback',
+      '/twilio/./callback',
+      '/twilio/.',
+      '/twilio/../x',
+      '/twilio/..',
+      '/twilio\\callback',
+      '/twilio;x/callback',
+      '/twilio/%2e%2e',
+      '/twilio%20callback',
+      '/twilio?x=1',
+      '/twilio#x',
+      '/twilio callback',
+      '/twilio\tcallback',
+      '/twilio\ncallback',
+      '/twilio\u0000',
+      '/twilio\u007f',
+      '/twilio callback',
+      { $ne: null },
+      ['/twilio/callback'],
+      42,
+    ].forEach((localPath) => {
+      it(`should refuse localPath ${JSON.stringify(localPath)}`, async () => {
+        const ack = sinon.stub();
+
+        await (server as any).handleWebhookRegister(mockSocket, { localPath }, ack);
+
+        expect(webhookRepo.registerWebhook.called).to.be.false;
+        expect(ack.calledOnce).to.be.true;
+        expect(ack.firstCall.args[0]).to.deep.equal({
+          success: false,
+          error: 'localPath is invalid',
+        });
+      });
+    });
+
     it('should register webhook and return URL, uuid and expiresAt', async () => {
       const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
       webhookRepo.registerWebhook.resolves({

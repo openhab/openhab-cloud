@@ -35,7 +35,7 @@ import { ConnectionManager } from './connection-manager';
 import { ProxyHandler } from './proxy-handler';
 import { RequestTracker } from './request-tracker';
 import { WebSocketTracker } from './websocket-tracker';
-import { invalidateConnectionCache } from '../routes/middleware';
+import { invalidateConnectionCache, isValidWebhookLocalPath } from '../routes/middleware';
 
 /**
  * Repository interface for User operations
@@ -470,6 +470,12 @@ export class SocketServer {
     try {
       if (!data.localPath) {
         ack({ success: false, error: 'localPath is required' });
+        return;
+      }
+
+      if (!isValidWebhookLocalPath(data.localPath)) {
+        this.logger.warn(`Webhook registration refused for ${socket.handshake.uuid}: localPath is invalid`);
+        ack({ success: false, error: 'localPath is invalid' });
         return;
       }
 
