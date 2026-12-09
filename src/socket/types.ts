@@ -40,6 +40,8 @@ export interface OpenhabSocket extends Socket {
 export interface TrackedRequest {
   openhab: IOpenhab;
   response: Response;
+  /** Forwarded as a WebSocket handshake; only these may be answered with a 101. */
+  isUpgrade: boolean;
   headersSent: boolean;
   finished: boolean;
   createdAt: Date;
