@@ -54,7 +54,7 @@
     "luxon": "^3.7.2",
     "mongoose": "^9.13.3",
     "morgan": "^1.12.1",
-    "nodemailer": "^10.2.1",
+    "nodemailer": "^10.6.4",
     "oauth2orize": "^1.12.0",
     "passport": "0.7.0",
     "passport-http": "0.3.0",
