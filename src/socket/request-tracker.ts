@@ -13,7 +13,7 @@
 
 import type { Response } from 'express';
 import type { IOpenhab } from '../types/models';
-import type { TrackedRequest } from './types';
+import type { TrackedRequest, TrackedRequestOptions } from './types';
 
 /**
  * Request Tracker
@@ -79,13 +79,14 @@ export class RequestTracker {
    * @param response - The Express response object to write to
    * @param requestId - Optional specific ID (acquires new if not provided)
    * @param options.isUpgrade - The request was forwarded as a WebSocket handshake
+   * @param options.sandbox - Sandbox the response and drop openHAB's host-wide headers
    * @returns The request ID
    */
   add(
     openhab: IOpenhab,
     response: Response,
     requestId?: number,
-    options: { isUpgrade?: boolean } = {}
+    options: TrackedRequestOptions = {}
   ): number {
     const id = requestId ?? this.acquireRequestId();
 
@@ -93,6 +94,7 @@ export class RequestTracker {
       openhab,
       response,
       isUpgrade: options.isUpgrade ?? false,
+      sandbox: options.sandbox ?? false,
       headersSent: false,
       finished: false,
       createdAt: new Date(),

@@ -29,6 +29,7 @@ import { createLoginRedirectAuthenticated, createApplyReturnTo } from '../middle
 import type { AppLogger } from '../lib/logger';
 import { buildOpenhabRequestHeaders } from '../lib/http-headers';
 import type { PromisifiedRedisClient } from '../lib/redis';
+import type { TrackedRequestOptions } from '../socket/types';
 import type { IUser, IInvitation, IOpenhab } from '../types/models';
 
 // Controllers
@@ -79,7 +80,7 @@ export interface RoutesDependencies extends MiddlewareDependencies {
   io: SocketIOServer;
   requestTracker: {
     acquireRequestId(): number;
-    add(openhab: IOpenhab, res: Response, requestId?: number, options?: { isUpgrade?: boolean }): number;
+    add(openhab: IOpenhab, res: Response, requestId?: number, options?: TrackedRequestOptions): number;
     remove(requestId: number): void;
     safeRemove(requestId: number): boolean;
     has(requestId: number): boolean;
@@ -778,6 +779,8 @@ interface ProxyHandlerOptions {
    * value on the request was set by the caller for the openHAB receiver.
    */
   forwardClientCredentials?: boolean;
+  /** For routes open without a login: keep openHAB's response from running script or setting state on the cloud's origin. */
+  sandbox?: boolean;
   getPath?: (req: Request) => string | undefined;
   getUserId?: (req: Request) => string | undefined;
 }
@@ -799,6 +802,7 @@ function createProxyHandlerBase(
     supportVhost = false,
     setAuthCookie = false,
     forwardClientCredentials = false,
+    sandbox = false,
     getPath = (req) => req.path,
     getUserId = () => undefined,
   } = options;
@@ -866,9 +870,15 @@ function createProxyHandlerBase(
       payload['userId'] = userId;
     }
 
+    if (sandbox) {
+      // Also covers responses that skip or fail writeHead.
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+
     io.sockets.in(openhab.uuid).emit('request', payload);
 
-    requestTracker.add(openhab, res, requestId, { isUpgrade });
+    requestTracker.add(openhab, res, requestId, { isUpgrade, sandbox });
 
     res.on('finish', () => {
       requestTracker.safeRemove(requestId);
@@ -913,6 +923,7 @@ function createWebhookProxyHandler(
 ) {
   return createProxyHandlerBase(io, requestTracker, systemConfig, logger, {
     forwardClientCredentials: true,
+    sandbox: true,
     getPath: (req) => req.webhookLocalPath,
   });
 }

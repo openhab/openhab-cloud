@@ -91,6 +91,7 @@ describe('RequestTracker', () => {
       expect(request.openhab).to.equal(mockOpenhab);
       expect(request.response).to.equal(mockResponse);
       expect(request.isUpgrade).to.be.false;
+      expect(request.sandbox).to.be.false;
       expect(request.headersSent).to.be.false;
       expect(request.finished).to.be.false;
       expect(request.createdAt).to.be.instanceOf(Date);
@@ -100,6 +101,12 @@ describe('RequestTracker', () => {
       const id = requestTracker.add(mockOpenhab, mockResponse as Response, undefined, { isUpgrade: true });
 
       expect(requestTracker.get(id).isUpgrade).to.be.true;
+    });
+
+    it('should record a sandboxed response', () => {
+      const id = requestTracker.add(mockOpenhab, mockResponse as Response, undefined, { sandbox: true });
+
+      expect(requestTracker.get(id).sandbox).to.be.true;
     });
   });
 

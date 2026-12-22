@@ -51,6 +51,75 @@ export function buildRawResponseHead(
   return head + '\r\n';
 }
 
+// These act on the whole host, and the sandbox doesn't stop them.
+const HOST_WIDE_HEADERS = new Set([
+  'set-cookie',
+  'set-cookie2',
+  'clear-site-data',
+  'strict-transport-security',
+  'public-key-pins',
+  'public-key-pins-report-only',
+  'expect-ct',
+  'nel',
+  'report-to',
+  'reporting-endpoints',
+  'alt-svc',
+  'accept-ch',
+  'critical-ch',
+  'service-worker-allowed',
+  'origin-trial',
+  'set-login',
+  'sec-session-registration',
+  'sec-session-challenge',
+  'proxy-authenticate',
+]);
+
+// Browsers show a password prompt for these; Bearer challenges stay for MCP clients.
+const PROMPTING_AUTH_SCHEMES = new Set(['basic', 'digest', 'negotiate', 'ntlm']);
+
+function offersPromptingScheme(challenges: string): boolean {
+  // Quoted parameters may contain commas, so empty them before splitting.
+  const unquoted = String(challenges).replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return unquoted.split(',').some((part) => {
+    const scheme = /^\s*([!#$%&'*+.^_`|~0-9A-Za-z-]+)(?:\s|$)/.exec(part)?.[1];
+    return scheme !== undefined && PROMPTING_AUTH_SCHEMES.has(scheme.toLowerCase());
+  });
+}
+
+/** Makes openHAB's headers safe to send on the cloud's origin. Its own policies stay, as browsers apply each one. */
+export function sandboxResponseHeaders(
+  headers: Record<string, string | string[]> | undefined
+): Record<string, string | string[]> {
+  const result: Record<string, string | string[]> = {};
+  const policies: string[] = [];
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    // Node throws on an invalid name, which would drop the headers after it.
+    if (!isValidHeaderName(name)) {
+      continue;
+    }
+    const lowerName = name.toLowerCase();
+    const values = Array.isArray(value) ? value : [value];
+    if (HOST_WIDE_HEADERS.has(lowerName)) {
+      continue;
+    }
+    if (lowerName === 'content-security-policy') {
+      policies.push(...values);
+    } else if (lowerName === 'x-content-type-options') {
+      // Replaced with nosniff below.
+    } else if (lowerName === 'www-authenticate') {
+      const kept = values.filter((challenges) => !offersPromptingScheme(challenges));
+      if (kept.length > 0) {
+        result[name] = kept;
+      }
+    } else {
+      result[name] = value;
+    }
+  }
+  result['Content-Security-Policy'] = [...policies, 'sandbox'];
+  result['X-Content-Type-Options'] = 'nosniff';
+  return result;
+}
+
 export interface OpenhabRequestHeaderOptions {
   /** Send Upgrade/Connection for a WebSocket handshake; otherwise strip them. */
   isUpgrade: boolean;

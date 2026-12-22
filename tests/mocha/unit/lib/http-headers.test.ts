@@ -16,6 +16,7 @@ import {
   buildOpenhabRequestHeaders,
   buildRawResponseHead,
   isValidHeaderName,
+  sandboxResponseHeaders,
 } from '../../../../src/lib/http-headers';
 
 describe('http-headers', () => {
@@ -130,6 +131,134 @@ describe('http-headers', () => {
       );
 
       expect(headers).to.deep.equal({ 'x-single': 'c' });
+    });
+  });
+
+  describe('sandboxResponseHeaders', () => {
+    it('adds a sandbox policy and nosniff and keeps the other headers', () => {
+      const kept = {
+        'Content-Type': 'application/json',
+        'Mcp-Session-Id': 'session-1',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate',
+        'Cache-Control': 'no-store',
+        'ETag': '"abc"',
+        'Location': 'https://example.com/next',
+      };
+
+      expect(sandboxResponseHeaders(kept)).to.deep.equal({
+        ...kept,
+        'Content-Security-Policy': ['sandbox'],
+        'X-Content-Type-Options': 'nosniff',
+      });
+    });
+
+    it("keeps openHAB's own policies under any letter case", () => {
+      const headers = sandboxResponseHeaders({
+        'content-security-policy': "default-src 'self'",
+        'CONTENT-SECURITY-POLICY': ['img-src *', "script-src 'unsafe-inline'"],
+        'Content-Type': 'text/html',
+      });
+
+      expect(headers['Content-Security-Policy']).to.deep.equal([
+        "default-src 'self'",
+        'img-src *',
+        "script-src 'unsafe-inline'",
+        'sandbox',
+      ]);
+    });
+
+    it("replaces openHAB's X-Content-Type-Options under any letter case", () => {
+      const headers = sandboxResponseHeaders({ 'x-content-type-options': 'none', 'Content-Type': 'text/html' });
+
+      expect(headers).to.deep.equal({
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': ['sandbox'],
+        'X-Content-Type-Options': 'nosniff',
+      });
+    });
+
+    it('drops header names that are not valid', () => {
+      const headers = sandboxResponseHeaders({ 'Bad Name': 'x', 'X-Bad:': 'y', 'X-Good': 'z' });
+
+      expect(headers).to.deep.equal({
+        'X-Good': 'z',
+        'Content-Security-Policy': ['sandbox'],
+        'X-Content-Type-Options': 'nosniff',
+      });
+    });
+
+    const hostWide: Array<[string, Record<string, string | string[]>]> = [
+      ['cookies and site data', { 'Set-Cookie': 'a=1', 'set-cookie': ['b=2'], 'SET-COOKIE2': 'c=3', 'Clear-Site-Data': '"*"' }],
+      ['transport settings', { 'Strict-Transport-Security': 'max-age=31536000', 'alt-svc': 'h3=":443"' }],
+      ['reporting', {
+        'NEL': '{"report_to":"r","max_age":60}',
+        'Report-To': '{"group":"r","max_age":60,"endpoints":[{"url":"https://r.example"}]}',
+        'reporting-endpoints': 'r="https://r.example"',
+      }],
+      ['client hints', { 'Accept-CH': 'Sec-CH-UA-Model', 'critical-ch': 'Sec-CH-UA-Model' }],
+      ['service worker scope, origin trials and login status', {
+        'Service-Worker-Allowed': '/',
+        'Origin-Trial': 'token',
+        'Set-Login': 'logged-in',
+      }],
+      ['certificate pinning and transparency', {
+        'Public-Key-Pins': 'pin-sha256="x"; max-age=60',
+        'public-key-pins-report-only': 'pin-sha256="x"; max-age=60',
+        'Expect-CT': 'max-age=60, enforce',
+      }],
+      ['device-bound sessions and proxy logins', {
+        'Sec-Session-Registration': '(ES256);path="/reg";challenge="c"',
+        'sec-session-challenge': '"c";id="s"',
+        'Proxy-Authenticate': 'Basic realm="proxy"',
+      }],
+    ];
+
+    hostWide.forEach(([group, dropped]) => {
+      it(`drops headers for ${group} under any letter case`, () => {
+        const headers = sandboxResponseHeaders({ 'Content-Type': 'text/html', ...dropped });
+
+        expect(Object.keys(headers)).to.deep.equal(['Content-Type', 'Content-Security-Policy', 'X-Content-Type-Options']);
+      });
+    });
+
+    it('keeps a Bearer challenge for MCP clients', () => {
+      const challenge = 'Bearer resource_metadata="https://myopenhab.example/.well-known/oauth-protected-resource/api/hooks/x"';
+
+      expect(sandboxResponseHeaders({ 'WWW-Authenticate': challenge })['WWW-Authenticate']).to.deep.equal([challenge]);
+    });
+
+    it('keeps a Bearer challenge whose quoted parameter holds a comma', () => {
+      const challenge = 'Bearer realm="a, Basic b", error="invalid_token"';
+
+      expect(sandboxResponseHeaders({ 'www-authenticate': challenge })['www-authenticate']).to.deep.equal([challenge]);
+    });
+
+    ['Basic realm="openHAB"', 'digest realm="x", nonce="y"', 'Negotiate', 'NTLM TlRMTVNTUAABAAAAB4IIogAAAA=='].forEach(
+      (challenge) => {
+        it(`drops a challenge browsers prompt for: ${challenge}`, () => {
+          expect(sandboxResponseHeaders({ 'WWW-Authenticate': challenge })).to.not.have.property('WWW-Authenticate');
+        });
+      }
+    );
+
+    it('drops a value that offers Basic next to Bearer', () => {
+      const headers = sandboxResponseHeaders({ 'WWW-Authenticate': 'Bearer realm="x", Basic realm="y"' });
+
+      expect(headers).to.not.have.property('WWW-Authenticate');
+    });
+
+    it('checks each value of a repeated WWW-Authenticate header', () => {
+      const headers = sandboxResponseHeaders({ 'WWW-Authenticate': ['Bearer realm="x"', 'Basic realm="y"'] });
+
+      expect(headers['WWW-Authenticate']).to.deep.equal(['Bearer realm="x"']);
+    });
+
+    it('works without headers', () => {
+      expect(sandboxResponseHeaders(undefined)).to.deep.equal({
+        'Content-Security-Policy': ['sandbox'],
+        'X-Content-Type-Options': 'nosniff',
+      });
     });
   });
 });

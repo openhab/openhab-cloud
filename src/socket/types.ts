@@ -42,9 +42,16 @@ export interface TrackedRequest {
   response: Response;
   /** Forwarded as a WebSocket handshake; only these may be answered with a 101. */
   isUpgrade: boolean;
+  /** Webhook response: sandboxed, without openHAB's host-wide headers. */
+  sandbox: boolean;
   headersSent: boolean;
   finished: boolean;
   createdAt: Date;
+}
+
+export interface TrackedRequestOptions {
+  isUpgrade?: boolean;
+  sandbox?: boolean;
 }
 
 /**

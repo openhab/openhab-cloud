@@ -268,6 +268,24 @@ export class OpenHABTestClient {
   }
 
   /**
+   * Register a webhook for a local path and return its UUID
+   */
+  async registerWebhook(localPath: string): Promise<string> {
+    const socket = this.socket;
+    if (!socket) throw new Error('Not connected');
+
+    return new Promise((resolve, reject) => {
+      socket.emit('webhook:register', { localPath }, (res: { success: boolean; uuid?: string; error?: string }) => {
+        if (res.success && res.uuid) {
+          resolve(res.uuid);
+        } else {
+          reject(new Error(res.error ?? 'Webhook registration failed'));
+        }
+      });
+    });
+  }
+
+  /**
    * Send a complete proxy response
    */
   private sendResponse(response: ProxyResponse): void {

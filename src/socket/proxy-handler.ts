@@ -16,7 +16,7 @@ import type { ILogger } from '../types/notification';
 import type { RequestTracker } from './request-tracker';
 import type { WebSocketTracker } from './websocket-tracker';
 import { writeWithBackpressure } from './socket-writer';
-import { buildRawResponseHead } from '../lib/http-headers';
+import { buildRawResponseHead, sandboxResponseHeaders } from '../lib/http-headers';
 import { prepareTunnelSocket, takeOverSocket } from '../lib/websocket-upgrade';
 import type {
   OpenhabSocket,
@@ -107,10 +107,11 @@ export class ProxyHandler {
         return;
       }
 
+      // writeHead replaces headers set earlier, so the policy is merged here too.
       request.response.writeHead(
         data.responseStatusCode,
         data.responseStatusText,
-        data.headers
+        request.sandbox ? sandboxResponseHeaders(data.headers) : data.headers
       );
       this.requestTracker.markHeadersSent(requestId);
     } catch (error) {
