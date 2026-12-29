@@ -141,7 +141,7 @@ export async function createApp(configPath: string): Promise<AppContainer> {
   const cookie: session.CookieOptions = {};
   if (config.system.subDomainCookies) {
     cookie.path = '/';
-    cookie.domain = '.' + configManager.getHost();
+    cookie.domain = configManager.getCookieDomain();
     cookie.sameSite = 'lax';
     cookie.secure = true;
     logger.info('Cross sub domain cookie support is configured for domain: ' + cookie.domain);

@@ -140,6 +140,16 @@ export class SystemConfigManager {
   }
 
   /**
+   * Get the session cookie domain for cross sub domain cookies.
+   * Defaults to a dot-prefixed system.host, which only covers that host and
+   * hosts nested beneath it. Set system.cookieDomain explicitly when proxyHost
+   * or browserProxyHost are siblings of host rather than subdomains of it.
+   */
+  getCookieDomain(): string {
+    return this.config.system.cookieDomain || '.' + this.getHost();
+  }
+
+  /**
    * Get the port the Node process should listen on
    */
   getNodeProcessPort(): number {

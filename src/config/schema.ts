@@ -25,6 +25,7 @@ const SystemSchema = z.object({
   proxyPort: z.coerce.number().int().positive().optional(),
   browserProxyHost: z.string().optional(),
   subDomainCookies: z.boolean().default(true),
+  cookieDomain: z.string().optional(),
   muteNotifications: z.boolean().default(false),
   offlineNotificationTime: z.number().default(300000), // 5 minutes in ms
   connectionLockTimeSeconds: z.number().default(70),
