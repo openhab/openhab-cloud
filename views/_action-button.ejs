@@ -1,0 +1,5 @@
+<%# Icon button that posts to an action. Locals: action, icon, title, and optionally className and confirmText. %>
+<form method="post" action="<%= action %>" class="d-inline"<% if (locals.confirmText) { %> data-confirm="<%= confirmText %>" onsubmit="return confirm(this.dataset.confirm);"<% } %>>
+    <input type="hidden" name="_csrf" value="<%= token %>">
+    <button type="submit" class="btn btn-link p-0 align-baseline <%= locals.className || '' %>" title="<%= title %>"><i class="bi <%= icon %>"></i></button>
+</form>

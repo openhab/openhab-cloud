@@ -44,8 +44,8 @@
                     <td><%= invitations[i].code %></td>
                     <td><%= date_util(invitations[i].lastNotified, timeZone).toFormat('LLL d, yyyy, h:mm a') %></td>
                     <td>
-                        <a href="/staff/resendinvitation/<%=invitations[i].id%>" title="Resend invitation"><i class="bi bi-envelope"></i></a>
-                        <a href="/staff/deleteinvitation/<%=invitations[i].id%>" class="text-danger" title="Delete"><i class="bi bi-trash"></i></a>
+                        <%- include('../_action-button.ejs', { action: `/staff/resendinvitation/${invitations[i].id}`, icon: 'bi-envelope', title: 'Resend invitation' }) %>
+                        <%- include('../_action-button.ejs', { action: `/staff/deleteinvitation/${invitations[i].id}`, icon: 'bi-trash', title: 'Delete', className: 'text-danger' }) %>
                     </td>
                 </tr>
                 <% } %>

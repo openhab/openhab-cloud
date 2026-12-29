@@ -82,7 +82,7 @@ export class WebhooksController {
   };
 
   /**
-   * GET /webhooks/:id/delete
+   * POST /webhooks/:id/delete
    *
    * Delete a webhook belonging to the user's openHAB.
    */

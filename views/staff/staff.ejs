@@ -34,7 +34,7 @@
                     <td><%= enrollments[i].platform %></td>
                     <td><%= enrollments[i].javaExp %></td>
                     <td><%= enrollments[i].description %></td>
-                    <td><a href="/staff/processenroll/<%=enrollments[i].id%>" title="Send invitation"><i class="bi bi-envelope"></i></a></td>
+                    <td><%- include('../_action-button.ejs', { action: `/staff/processenroll/${enrollments[i].id}`, icon: 'bi-envelope', title: 'Send invitation' }) %></td>
                 </tr>
                 <% } %>
                 </tbody>

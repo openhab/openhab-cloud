@@ -169,7 +169,7 @@ export class UsersController {
   };
 
   /**
-   * GET /users/:id/delete
+   * POST /users/delete/:id
    *
    * Delete a user from the account.
    */

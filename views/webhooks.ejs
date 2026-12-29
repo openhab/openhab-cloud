@@ -40,7 +40,7 @@
                     <td><%= date_util(webhooks[i].createdAt, timeZone).toFormat('LLL d, yyyy, h:mm a') %></td>
                     <td><%= date_util(webhooks[i].expiresAt, timeZone).toFormat('LLL d, yyyy, h:mm a') %></td>
                     <td>
-                        <a href="/webhooks/<%= webhooks[i]._id %>/delete" class="text-danger" title="Delete" onclick="return confirm('Delete this webhook? Your openHAB add-on may register a new one automatically on reconnect.');"><i class="bi bi-trash"></i></a>
+                        <%- include('_action-button.ejs', { action: `/webhooks/${webhooks[i]._id}/delete`, icon: 'bi-trash', title: 'Delete', className: 'text-danger', confirmText: 'Delete this webhook? Your openHAB add-on may register a new one automatically on reconnect.' }) %>
                     </td>
                 </tr>
                 <% } %>

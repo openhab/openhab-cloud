@@ -31,7 +31,10 @@
                     </tbody>
                 </table>
             </div>
-            <a href="/users/delete/<%=users[selectedUserArrayId].id%>" class="btn btn-danger">Delete user</a>
+            <form method="post" action="/users/delete/<%=users[selectedUserArrayId].id%>">
+                <input type="hidden" name="_csrf" value="<%= token %>">
+                <button type="submit" class="btn btn-danger">Delete user</button>
+            </form>
             <% } %>
         <% } else if (usersAction == 'add') { %>
             <div class="card">

@@ -28,7 +28,7 @@
                         <a href="<% oauth2tokens[i].oAuthClient.homeUrl %>"><img class="oauth-icon" src="/img/oauth2/<%= oauth2tokens[i].oAuthClient.icon %>" alt="">&nbsp;<%= oauth2tokens[i].oAuthClient.name %></a>
                     </td>
                     <td><%= oauth2tokens[i].oAuthClient.description %></td>
-                    <td><a href="/applications/<%=oauth2tokens[i].id%>/delete" class="text-danger" title="Delete"><i class="bi bi-trash"></i></a></td>
+                    <td><%- include('_action-button.ejs', { action: `/applications/${oauth2tokens[i].id}/delete`, icon: 'bi-trash', title: 'Delete', className: 'text-danger' }) %></td>
                 </tr>
                 <% } %>
                 </tbody>

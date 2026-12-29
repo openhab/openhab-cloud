@@ -615,7 +615,7 @@ export function createRoutes(deps: RoutesDependencies): Router {
 
   router.get('/devices', ensureAuthenticated, setOpenhab, devicesController.getDevices);
   router.get('/devices/:id', ensureAuthenticated, setOpenhab, devicesController.getDevices);
-  router.get('/devices/:id/delete', ensureAuthenticated, setOpenhab, devicesController.deleteDevice);
+  router.post('/devices/:id/delete', ensureAuthenticated, setOpenhab, devicesController.deleteDevice);
   router.post('/devices/:id/sendmessage', ensureAuthenticated, setOpenhab,
     validateBody(SendMessageSchema, { redirectOnError: '/devices' }),
     devicesController.sendMessage);
@@ -625,14 +625,14 @@ export function createRoutes(deps: RoutesDependencies): Router {
   // ============================================
 
   router.get('/applications', ensureAuthenticated, setOpenhab, applicationsController.getApplications);
-  router.get('/applications/:id/delete', ensureAuthenticated, setOpenhab, applicationsController.deleteApplication);
+  router.post('/applications/:id/delete', ensureAuthenticated, setOpenhab, applicationsController.deleteApplication);
 
   // ============================================
   // Webhooks Routes (TypeScript Controller)
   // ============================================
 
   router.get('/webhooks', ensureAuthenticated, setOpenhab, webhooksController.getWebhooks);
-  router.get('/webhooks/:id/delete', ensureAuthenticated, setOpenhab, webhooksController.deleteWebhook);
+  router.post('/webhooks/:id/delete', ensureAuthenticated, setOpenhab, webhooksController.deleteWebhook);
 
   // ============================================
   // Invitations Routes (TypeScript Controller)
@@ -666,7 +666,7 @@ export function createRoutes(deps: RoutesDependencies): Router {
   router.post('/users/add', ensureAuthenticated, setOpenhab, ensureMaster,
     validateBody(AddUserSchema, { redirectOnError: '/users/add' }),
     usersController.addUser);
-  router.get('/users/delete/:id', ensureAuthenticated, setOpenhab, ensureMaster,
+  router.post('/users/delete/:id', ensureAuthenticated, setOpenhab, ensureMaster,
     validateParams(IdParamSchema, { redirectOnError: '/users' }),
     usersController.deleteUser);
   router.get('/users/:id', ensureAuthenticated, setOpenhab, ensureMaster, usersController.getUsers);
@@ -686,15 +686,15 @@ export function createRoutes(deps: RoutesDependencies): Router {
   // ============================================
 
   router.get('/staff', ensureAuthenticated, setOpenhab, ensureStaff, staffController.getEnrollments);
-  router.get('/staff/processenroll/:id', ensureAuthenticated, setOpenhab, ensureStaff,
+  router.post('/staff/processenroll/:id', ensureAuthenticated, setOpenhab, ensureStaff,
     validateParams(IdParamSchema, { redirectOnError: '/staff' }),
     staffController.processEnrollment);
   router.get('/staff/stats', ensureAuthenticated, setOpenhab, ensureStaff, staffController.getStats);
   router.get('/staff/invitations', ensureAuthenticated, setOpenhab, ensureStaff, staffController.getInvitations);
-  router.get('/staff/resendinvitation/:id', ensureAuthenticated, setOpenhab, ensureStaff,
+  router.post('/staff/resendinvitation/:id', ensureAuthenticated, setOpenhab, ensureStaff,
     validateParams(IdParamSchema, { redirectOnError: '/staff/invitations' }),
     staffController.resendInvitation);
-  router.get('/staff/deleteinvitation/:id', ensureAuthenticated, setOpenhab, ensureStaff,
+  router.post('/staff/deleteinvitation/:id', ensureAuthenticated, setOpenhab, ensureStaff,
     validateParams(IdParamSchema, { redirectOnError: '/staff/invitations' }),
     staffController.deleteInvitation);
   router.get('/staff/oauthclients', ensureAuthenticated, setOpenhab, ensureStaff, staffController.getOAuthClients);
