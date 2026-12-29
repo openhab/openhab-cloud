@@ -234,7 +234,7 @@ export class StaffController {
   };
 
   /**
-   * POST /staff/invitations/:id/resend
+   * POST /staff/resendinvitation/:id
    *
    * Resend an invitation.
    */
@@ -260,7 +260,7 @@ export class StaffController {
   };
 
   /**
-   * GET /staff/invitations/:id/delete
+   * POST /staff/deleteinvitation/:id
    *
    * Delete an invitation.
    */

@@ -67,7 +67,7 @@ export class ApplicationsController {
   };
 
   /**
-   * GET /applications/:id/delete
+   * POST /applications/:id/delete
    *
    * Delete/revoke an OAuth2 token.
    */

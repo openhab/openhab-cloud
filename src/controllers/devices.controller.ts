@@ -184,7 +184,7 @@ export class DevicesController {
   };
 
   /**
-   * GET /devices/:id/delete
+   * POST /devices/:id/delete
    *
    * Delete a device registration.
    */
