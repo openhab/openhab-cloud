@@ -773,10 +773,10 @@ interface ProxyHandlerOptions {
   supportVhost?: boolean;
   setAuthCookie?: boolean;
   /**
-   * When true, forward the caller's Authorization and Cookie headers to the
-   * target openHAB instance. Used for anonymous webhook proxying where the
-   * UUID in the path is the cloud-level secret and any Authorization / Cookie
-   * value on the request was set by the caller for the openHAB receiver.
+   * When true, forward the caller's Authorization header, but no cookies, to
+   * the target openHAB instance. Used for anonymous webhook proxying where the
+   * UUID in the path is the cloud-level secret and any Authorization value on
+   * the request was set by the caller for the openHAB receiver.
    */
   forwardClientCredentials?: boolean;
   /** For routes open without a login: keep openHAB's response from running script or setting state on the cloud's origin. */

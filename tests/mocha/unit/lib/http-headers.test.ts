@@ -104,6 +104,33 @@ describe('http-headers', () => {
       expect(headers).to.not.have.property('cookie2');
     });
 
+    it("forwards only openHAB's session cookie", () => {
+      const headers = buildOpenhabRequestHeaders(
+        { cookie: 'connect.sid=s%3Asession; X-OPENHAB-SESSIONID=abc-123; CloudServer=10.0.0.1' },
+        { isUpgrade: false, forwardClientCredentials: false }
+      );
+
+      expect(headers).to.deep.equal({ cookie: 'X-OPENHAB-SESSIONID=abc-123' });
+    });
+
+    it('ignores cookies whose name or value only contains the session cookie name', () => {
+      const headers = buildOpenhabRequestHeaders(
+        { cookie: 'a=X-OPENHAB-SESSIONID=1; NOT-X-OPENHAB-SESSIONID=2; X-OPENHAB-SESSIONID2=3' },
+        { isUpgrade: false, forwardClientCredentials: false }
+      );
+
+      expect(headers).to.not.have.property('cookie');
+    });
+
+    it("drops openHAB's session cookie when forwarding client credentials", () => {
+      const headers = buildOpenhabRequestHeaders(
+        { cookie: 'X-OPENHAB-SESSIONID=abc-123' },
+        { isUpgrade: false, forwardClientCredentials: true }
+      );
+
+      expect(headers).to.not.have.property('cookie');
+    });
+
     it('sets the upgrade headers for a handshake, even if a proxy stripped them', () => {
       const headers = buildOpenhabRequestHeaders(
         { 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13' },
