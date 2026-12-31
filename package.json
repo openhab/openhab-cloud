@@ -41,7 +41,7 @@
     "bcrypt": "^6.0.0",
     "body-parser": "^2.4.0",
     "connect-flash": "0.1.1",
-    "connect-redis": "^9.0.0",
+    "connect-redis": "^11.0.0",
     "cookie-parser": "^1.4.7",
     "cron": "^4.4.2",
     "csrf-sync": "^4.2.1",
