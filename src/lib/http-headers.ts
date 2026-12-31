@@ -120,12 +120,23 @@ export function sandboxResponseHeaders(
   return result;
 }
 
+// openHAB ties Main UI's refresh token to this cookie.
+const OPENHAB_SESSION_COOKIE = 'X-OPENHAB-SESSIONID';
+
+function extractOpenhabSessionCookie(cookieHeader: string | undefined): string | undefined {
+  return cookieHeader
+    ?.split(';')
+    .map((pair) => pair.trim())
+    .find((pair) => pair.startsWith(`${OPENHAB_SESSION_COOKIE}=`));
+}
+
 export interface OpenhabRequestHeaderOptions {
   /** Send Upgrade/Connection for a WebSocket handshake; otherwise strip them. */
   isUpgrade: boolean;
   /**
-   * Keep the caller's Authorization header. Only for webhooks, where the
-   * caller sets it for the openHAB receiver rather than for the cloud.
+   * Keep the caller's Authorization header and drop all cookies. Only for
+   * webhooks, where the caller sets Authorization for the openHAB receiver
+   * rather than for the cloud.
    */
   forwardClientCredentials: boolean;
 }
@@ -145,11 +156,15 @@ export function buildOpenhabRequestHeaders(
     }
   }
 
-  // Cookies may carry the cloud session.
+  // Cookies may carry the cloud session, so only openHAB's own is forwarded.
   delete forwarded['cookie'];
   delete forwarded['cookie2'];
   if (!options.forwardClientCredentials) {
     delete forwarded['authorization'];
+    const sessionCookie = extractOpenhabSessionCookie(headers.cookie);
+    if (sessionCookie) {
+      forwarded['cookie'] = sessionCookie;
+    }
   }
   delete forwarded['x-real-ip'];
   delete forwarded['x-forwarded-for'];

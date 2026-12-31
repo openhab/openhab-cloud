@@ -312,6 +312,30 @@ describe('VHost Proxy Detection', function () {
       );
     });
 
+    it("should send openHAB's session cookie back to openHAB, but not the cloud's", async function () {
+      const received: ProxyRequest[] = [];
+
+      openhabClient.onRequest((req) => {
+        received.push(req);
+        return {
+          id: req.id,
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain',
+            'Set-Cookie': 'X-OPENHAB-SESSIONID=abc-123; Path=/; HttpOnly; SameSite=Strict',
+          },
+          body: 'OK',
+        };
+      });
+
+      await webClient.getPage('/rest/auth/token');
+      await webClient.getPage('/rest/auth/token');
+
+      expect(received).to.have.length(2);
+      expect(received[0].headers['cookie']).to.be.undefined;
+      expect(received[1].headers['cookie']).to.equal('X-OPENHAB-SESSIONID=abc-123');
+    });
+
     it('should strip client-supplied X-Forwarded-Host before proxying', async function () {
       let receivedRequest: ProxyRequest | null = null;
 
