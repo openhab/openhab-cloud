@@ -49,12 +49,12 @@
     "errorhandler": "^1.5.2",
     "express": "^5.3.0",
     "express-session": "^1.19.0",
-    "firebase-admin": "^14.5.0",
+    "firebase-admin": "^14.7.0",
     "html-to-text": "^10.0.1",
     "luxon": "^3.7.2",
-    "mongoose": "^9.13.3",
+    "mongoose": "^9.14.2",
     "morgan": "^1.12.1",
-    "nodemailer": "^10.2.1",
+    "nodemailer": "^10.6.11",
     "oauth2orize": "^1.12.0",
     "passport": "0.7.0",
     "passport-http": "0.3.0",
@@ -80,7 +80,7 @@
     "@types/express-session": "^1.19.0",
     "@types/html-to-text": "^9.0.4",
     "@types/luxon": "^3.7.6",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/oauth2orize": "^1.11.5",
     "@types/passport": "^1.0.17",
     "@types/passport-http": "^0.3.11",
@@ -102,7 +102,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "wait-on": "^9.5.1",
-    "ws": "^8.22.0"
+    "ws": "^8.23.4"
   },
   "overrides": {
     "mocha": {
